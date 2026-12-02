@@ -175,6 +175,11 @@ function ScanPanel({ lotActions, dimensions = [], recommendationsVisible = false
     const canConfirm =
         Boolean(pendingLotToBeAdded?.lot_id?.trim()) &&
         toQty(pendingLotToBeAdded?.qty) !== null;
+    // Editing a released lot and giving it slots re-stocks it (new history entry), it does not just save.
+    const willRestock =
+        isEditMode &&
+        pendingLotToBeAdded?.status === "released" &&
+        slotPendingLot.length > 0;
 
     const handleConfirm = async () => {
         if (!canConfirm) {
@@ -460,7 +465,7 @@ function ScanPanel({ lotActions, dimensions = [], recommendationsVisible = false
                 <div className="my-2 text-center w-full min-w-0">
                     <CommandBarcode value="DONE" />
                     <div className="text-[10px] opacity-60">
-                        Scan to {isEditMode ? "save" : "confirm receive"}
+                        Scan to {willRestock ? "re-stock" : isEditMode ? "save" : "confirm receive"}
                     </div>
                 </div>
             )}
@@ -470,8 +475,8 @@ function ScanPanel({ lotActions, dimensions = [], recommendationsVisible = false
                 refetch={handleConfirm}
                 disabled={!canConfirm}
                 loading={lotMutations[pendingLotToBeAdded?.lot_id]?.isLoading}
-                buttonText={isEditMode ? "Save changes" : "Confirm receive"}
-                loadingMessage={isEditMode ? "Saving..." : "Receiving..."}
+                buttonText={willRestock ? "Re-stock" : isEditMode ? "Save changes" : "Confirm receive"}
+                loadingMessage={willRestock ? "Re-stocking..." : isEditMode ? "Saving..." : "Receiving..."}
             />
         </div>
     );

@@ -123,7 +123,10 @@ class LotService
 
             $data['partname'] = filled($data['partname'] ?? null) ? trim($data['partname']) : null;
 
-            $lot = $this->resolveLot($data['lot_id'], $data['partname']);
+            // An edit-triggered re-stock names the exact row; a scan resolves it by lot_id + partname.
+            $lot = !empty($data['lot_pk'])
+                ? Lot::whereKey($data['lot_pk'])->lockForUpdate()->first()
+                : $this->resolveLot($data['lot_id'], $data['partname']);
 
             // A blank scan must never wipe a known partname on a re-stock.
             if ($lot && $data['partname'] === null) {

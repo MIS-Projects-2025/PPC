@@ -308,9 +308,16 @@ class LotController extends Controller
         // status is owned by receive/release/remove, never by a generic edit
         unset($data['status']);
 
-        // A released lot has no active positions; re-slotting it would create phantom rack occupancy.
+        // A released lot has no active positions, so its slots cannot be "moved". Slots picked while
+        // editing it mean a RE-STOCK (new staging/cycle, stamped with the editor), done through
+        // LotService::receive below. Without slots it is a plain field edit.
+        $restock = false;
         if (Lot::whereKey($id)->toBase()->value('status') === 'released') {
-            unset($data['slot_ids']);
+            $restock = !empty($data['slot_ids']);
+
+            if (!$restock) {
+                unset($data['slot_ids']);
+            }
         }
 
         if (array_key_exists('slot_ids', $data) && empty($data['slot_ids'])) {
@@ -322,7 +329,28 @@ class LotController extends Controller
         $data['modified_by'] = $userId;
 
         try {
-            $updated = $this->lotRepo->update($id, $data);
+            if ($restock) {
+                // Field edits and the re-stock commit together or not at all.
+                $slotIds = $data['slot_ids'];
+                unset($data['slot_ids']);
+
+                $updated = \Illuminate\Support\Facades\DB::transaction(function () use ($id, $data, $slotIds, $userId) {
+                    $lot = $this->lotRepo->update($id, $data);
+
+                    $result = $this->lotService->receive([
+                        'lot_id'      => $lot->lot_id,
+                        'lot_pk'      => $lot->id, // re-stock THIS row, not whichever lot shares the lot_id
+                        'partname'    => $lot->partname,
+                        'qty'         => $lot->qty,
+                        'slot_ids'    => $slotIds,
+                        'received_by' => $userId,  // the editor becomes the restocker in the history
+                    ]);
+
+                    return $result['lot']->setAttribute('restocked', true);
+                });
+            } else {
+                $updated = $this->lotRepo->update($id, $data);
+            }
         } catch (\Illuminate\Database\QueryException $e) {
             if (($e->errorInfo[1] ?? null) === 1062) {
                 throw \Illuminate\Validation\ValidationException::withMessages([

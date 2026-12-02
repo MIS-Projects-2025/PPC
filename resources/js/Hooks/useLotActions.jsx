@@ -243,7 +243,9 @@ export function useLotActions() {
             );
 
             toast.success(
-                `You edited ${result?.data?.lot_id ?? lotId}`,
+                result?.data?.restocked
+                    ? `Re-stocked ${result?.data?.lot_id ?? lotId}`
+                    : `You edited ${result?.data?.lot_id ?? lotId}`,
                 toastOptions,
             );
 
