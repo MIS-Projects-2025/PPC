@@ -2,6 +2,7 @@
 
 namespace App\Support;
 
+use App\Models\BoxDimension;
 use Illuminate\Support\Collection;
 
 /**
@@ -13,6 +14,16 @@ class BoxDetails
     public static function isList(string $raw): bool
     {
         return (bool) preg_match('/^\[.*\]$/s', trim($raw));
+    }
+
+    /** Lookup for box_details tokens: by name (as before) or by box_dimensions.id. A name wins over an id. */
+    public static function lookup(): Collection
+    {
+        $all = BoxDimension::all();
+
+        return $all
+            ->keyBy(fn($d) => mb_strtolower(trim($d->name)))
+            ->union($all->keyBy(fn($d) => (string) $d->id));
     }
 
     private static function split(string $raw): array
