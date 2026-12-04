@@ -428,10 +428,10 @@ class LotService
     {
         return DB::transaction(function () use ($lotId) {
             $stagings = LotStaging::whereNull('released_at')
-                ->whereNull('box_items')
-                ->where(fn($q) => $q->whereNull('dimension_id')->orWhereNull('box_count'))
                 ->whereHas('lot', fn($q) => $q->where('lot_id', $lotId))
-                ->lockForUpdate()->get();
+                ->lockForUpdate()->get()
+                ->filter(fn($st) => empty($st->boxItems()))
+                ->values();
 
             if ($stagings->isEmpty()) {
                 return ['updated' => false, 'message' => 'Box info is already known for this lot.'];

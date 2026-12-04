@@ -79,6 +79,8 @@ class LotController extends Controller
                 // Separate data source (different DB schema, may be
                 // unavailable) — attach AFTER pagination, never inside the
                 // main lots query, so a failure here can't affect $lots.
+                $this->healBoxInfo($lots->items());
+
                 $lotIds = collect($lots->items())->pluck('lot_id')->all();
                 $runs   = $this->lotRunRepo->latestForLots($lotIds);
 
@@ -116,6 +118,49 @@ class LotController extends Controller
                 ->count(),
             'floorMaps' => fn() => app(RackFloorMapService::class)->forPages(RackPage::orderBy('id')->get()),
         ]);
+    }
+
+    // Lots stocked before the source had their box info (or while it was unreachable) would keep "no box info"
+    // forever. Retry the few visible ones on each page load, at most once per 5 minutes per lot. Never throws.
+    private function healBoxInfo(array $lots): void
+    {
+        $tried = 0;
+
+        foreach ($lots as $lot) {
+            if ($tried >= 10) {
+                break;
+            }
+
+            if ($lot->status !== 'staged') {
+                continue;
+            }
+
+            $last = $lot->stagings->last();
+
+            if (!$last || !empty($last->boxItems())) {
+                continue;
+            }
+
+            if (!\Illuminate\Support\Facades\Cache::add("box_heal:{$lot->id}", 1, 300)) {
+                continue;
+            }
+
+            $tried++;
+
+            try {
+                $result = $this->lotService->recheckLot($lot->lot_id);
+
+                if (!empty($result['updated'])) {
+                    $lot->unsetRelation('stagings')->load([
+                        'stagings' => fn($q) => $q->with('withdrawer')->orderBy('cycle'),
+                        'stagings.positions.rackSlot.rack.productionLine',
+                        'stagings.positions.rackSlot.rack.rackPage',
+                    ]);
+                }
+            } catch (\Throwable $e) {
+                Log::warning('Box info heal failed', ['lot' => $lot->lot_id, 'error' => $e->getMessage()]);
+            }
+        }
     }
 
     // GET /lots/aging
