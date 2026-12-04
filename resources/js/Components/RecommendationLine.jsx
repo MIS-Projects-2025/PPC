@@ -9,6 +9,8 @@ const REASON_TEXT = {
     tub_or_untracked: "No slot on this rack page can be recommended.",
     no_fit: "No slot has room for this lot.",
     already_staged: "This lot is already staged.",
+    not_found: "This lot was not found in the source, so its box sizes are unknown.",
+    source_error: "The source could not be read, so its box sizes are unknown.",
     error: "The recommendation was not available.",
 };
 
@@ -26,7 +28,7 @@ export default function RecommendationLine({ enabled }) {
         return null;
     }
 
-    const { status, slots, reason, prefilled } = recommendation;
+    const { status, slots, reason, prefilled, detail } = recommendation;
 
     return (
         <div className="min-h-9 py-1 text-[12px]" aria-live="polite">
@@ -79,7 +81,7 @@ export default function RecommendationLine({ enabled }) {
                         </button>
                     )}
                     {showWhy && reason && (
-                        <div className={clsx("text-[10px] mt-0.5")}>{REASON_TEXT[reason] ?? REASON_TEXT.error}</div>
+                        <div className={clsx("text-[10px] mt-0.5")}>{REASON_TEXT[reason] ?? REASON_TEXT.error}{detail ? ` ${detail}` : ""}</div>
                     )}
                 </div>
             )}

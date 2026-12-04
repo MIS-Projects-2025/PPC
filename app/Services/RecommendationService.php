@@ -145,6 +145,7 @@ class RecommendationService
                             ], $rows);
                         } else {
                             $out['reason'] = $this->noneReason($snapshot);
+                            $out['detail'] = $this->explain($snapshot, $sets, $plan);
                         }
 
                         // One line per box set so the operator sees the whole group plan.
@@ -482,6 +483,50 @@ class RecommendationService
         }
 
         return $out;
+    }
+
+    // Plain-language reason for "no recommendation", shown under "why?". Never throws.
+    private function explain(array $snapshot, array $sets, array $plan): ?string
+    {
+        try {
+            $s       = $this->settings();
+            $tracked = array_filter($snapshot, fn($st) => $st['tracked']);
+            $noBox   = count(array_filter($snapshot, fn($st) => !$st['tracked'] && $st['untracked_reason'] === 'unknown_box_info'));
+            $noGeo   = count(array_filter($snapshot, fn($st) => !$st['tracked'] && $st['untracked_reason'] === 'no_geometry'));
+
+            $lines = [sprintf(
+                '%d slots on this page: %d can be recommended, %d skipped because a lot in them has no box info, %d skipped because they are tub or unmeasured.',
+                count($snapshot),
+                count($tracked),
+                $noBox,
+                $noGeo,
+            )];
+
+            foreach ($sets as $set) {
+                if (!empty($plan[$set['key']])) {
+                    continue;
+                }
+
+                $dim  = $set['dim'];
+                $best = null;
+
+                foreach ($tracked as $st) {
+                    $free = $this->freeLength($st, $dim, 'lanes_confirmed', $s);
+                    $best = $best === null ? $free : max($best, $free);
+                }
+
+                $lines[] = sprintf(
+                    '%s has no place: one column needs %.0f of free length, the freest recommendable slot has %.0f.',
+                    $dim->name,
+                    $dim->length + $s['column_gap'],
+                    $best ?? 0,
+                );
+            }
+
+            return implode(' ', $lines);
+        } catch (\Throwable $e) {
+            return null;
+        }
     }
 
     private function noneReason(array $snapshot): string

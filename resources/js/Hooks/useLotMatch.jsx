@@ -85,6 +85,7 @@ export default function useLotMatch({ rackPageId }) {
                     id: rec.id ?? null,
                     slots: rec.slots ?? [],
                     reason: rec.reason ?? null,
+                    detail: rec.detail ?? null,
                     joins,
                     plan: rec.plan ?? [],
                 });
