@@ -106,7 +106,8 @@ class LotSourceRepository
 
     private function buildSets(string $source, string $groupKey, array $rows): array
     {
-        $dims = BoxDimension::all()->keyBy(fn($d) => mb_strtolower(trim($d->name)));
+        // $dims = BoxDimension::all()->keyBy(fn($d) => mb_strtolower(trim($d->name)));
+        $dims = \App\Support\BoxDetails::lookup();
 
         $overrides = BoxInfoOverride::where('box_source', $source)
             ->where('group_key', $groupKey)

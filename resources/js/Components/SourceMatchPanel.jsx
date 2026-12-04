@@ -37,8 +37,11 @@ const boxCountOf = (form) => {
 
 const boxSummary = (set) => {
     const parts = (set.items ?? []).map(
-        (i) => `${i.name ?? i.label ?? "?"}${i.boxes > 1 ? ` ×${i.boxes}` : ""}`,
+        (i) => `${i.label ?? i.name ?? "?"}${i.boxes > 1 ? ` ×${i.boxes}` : ""}`,
     );
+    // const parts = (set.items ?? []).map(
+    //     (i) => `${i.name ?? i.label ?? "?"}${i.boxes > 1 ? ` ×${i.boxes}` : ""}`,
+    // );
     const names = parts.length ? parts.join(" + ") : (set.box_details ?? "no box name");
     return `${names} · ${set.no_of_box ?? "?"} ${set.no_of_box === 1 ? "box" : "boxes"}`;
 };
