@@ -34,9 +34,10 @@ const isAbortError = (error) =>
     error?.name === "AbortError" || /aborted/i.test(error?.message ?? "");
 
 // Re-sync lot list, totals and rack occupancy with the DB after any write or failed write.
-const refreshServerState = () =>
+const refreshServerState = (extra = []) =>
     router.reload({
         only: [
+            ...extra,
             "lots",
             "occupancy", "racks",
             "totalEntries",
@@ -341,7 +342,7 @@ export function useLotActions() {
             });
             toast.success("Box info corrected", toastOptions);
             store.bumpMatchRefresh(); // re-run match + recommendation with the correction applied
-            refreshServerState();
+            refreshServerState(["untrackedSlots"]);
             return true;
         } catch (error) {
             if (!isAbortError(error)) {
@@ -367,7 +368,16 @@ export function useLotActions() {
                 ? `Box info found for ${lotId}`
                 : (result?.data?.message ?? "Still no usable box info in the source");
             (updated ? toast.success : toast.info)(message, toastOptions);
-            refreshServerState();
+
+            // Use the fresh rows right away, so the list and an open edit form do not wait for the reload.
+            const fresh = result?.data?.lots ?? [];
+            fresh.forEach((l) => store.updateLot(l.id, l));
+
+            const editing = store.isEditMode ? store.pendingLotToBeAdded : null;
+            const mine = editing?.id ? fresh.find((l) => l.id === editing.id) : null;
+            if (mine) store.editPendingLot("stagings", mine.stagings);
+
+            refreshServerState(["untrackedSlots"]);
         } catch (error) {
             reportFailure(lotId, error);
         } finally {

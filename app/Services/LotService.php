@@ -52,10 +52,15 @@ class LotService
             $group  = $joined ? $this->resolveSharedGroup((int) $joined->box_group_id) : null;
 
             if ($group) {
-                $data['slot_ids']     = $group['slot_ids'];
-                $data['dimension_id'] = $group['dimension_id'];
-                $data['box_count']    = $group['box_count'];
-                $data['box_items']    = $group['box_items'];
+                $data['slot_ids'] = $group['slot_ids'];
+
+                // The rack can hold this box set with no usable box info (stocked before the source had it).
+                // Then the source's answer for the same set beats inheriting "unknown".
+                $fromSource = empty($group['box_items']) && !empty($box['box_items']);
+
+                $data['dimension_id'] = $fromSource ? $box['dimension_id'] : $group['dimension_id'];
+                $data['box_count']    = $fromSource ? $box['box_count']    : $group['box_count'];
+                $data['box_items']    = $fromSource ? $box['box_items']    : $group['box_items'];
             } else {
                 $data['dimension_id'] = $box['dimension_id'];
                 $data['box_count']    = $box['box_count'];
@@ -399,7 +404,7 @@ class LotService
             : collect();
 
         $byLot = $setKey === $match['lot_set_key']
-            ? LotStaging::whereNull('released_at')->whereNull('box_source')
+            ? LotStaging::whereNull('released_at')->where(fn($q) => $q->whereNull('box_source')->orWhereNull('source_group_id'))
             ->whereHas('lot', fn($q) => $q->where('lot_id', $lotId))
             ->lockForUpdate()->get()
             : collect();
@@ -408,6 +413,18 @@ class LotService
     }
 
     public function recheckLot(string $lotId): array
+    {
+        $result = $this->recheckStagings($lotId);
+
+        // The caller needs the fresh rows to update the list and an open edit form without waiting for a reload.
+        $result['lots'] = Lot::with(['stagings.withdrawer', 'stagings.positions.rackSlot.rack', 'modifiedBy', 'receivedBy'])
+            ->where('lot_id', $lotId)
+            ->get();
+
+        return $result;
+    }
+
+    private function recheckStagings(string $lotId): array
     {
         return DB::transaction(function () use ($lotId) {
             $stagings = LotStaging::whereNull('released_at')
@@ -423,7 +440,9 @@ class LotService
             $box = $this->boxFacts($this->source->resolve($lotId));
 
             if (!$box['box_items']) {
-                return ['updated' => false, 'message' => 'Source still has no usable box info for this lot.'];
+                return ['updated' => false, 'message' => ($box['box_details']
+                    ? "Source has \"{$box['box_details']}\", but it is not a known box size (or its count is missing). Use Correct in the Source match panel."
+                    : 'Source still has no usable box info for this lot.')];
             }
 
             foreach ($stagings as $st) {

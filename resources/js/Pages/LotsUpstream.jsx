@@ -9,6 +9,7 @@ import { useToast } from "@/Hooks/useToast";
 import { playNotification } from "@/Service/AudioService";
 import { useLotStore } from "@/Store/useLotStore";
 import formatLocalTime from "@/Utils/formatLocalTime";
+import { sourceBoxText, stagingBoxInfo } from "@/Utils/boxInfo";
 import clsx from "clsx";
 import { format } from "date-fns";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -172,6 +173,13 @@ function ScanPanel({ lotActions, dimensions = [], recommendationsVisible = false
         mutateLotCancel,
     } = lotActions;
     const inputRefs = useRef({});
+    const match = useLotStore((s) => s.match);
+    // Lot was stocked without usable box info but the source has it now: offer to apply it from the edit form.
+    const activeStaging = (pendingLotToBeAdded?.stagings ?? []).find((s) => !s.released_at);
+    const sourceText =
+        isEditMode && activeStaging && stagingBoxInfo(activeStaging, dimensions).status !== "known"
+            ? sourceBoxText(match)
+            : null;
     const canConfirm =
         Boolean(pendingLotToBeAdded?.lot_id?.trim()) &&
         toQty(pendingLotToBeAdded?.qty) !== null;
@@ -295,6 +303,25 @@ function ScanPanel({ lotActions, dimensions = [], recommendationsVisible = false
                     <label className="block text-[10px] font-bold tracking-widest text-base-content uppercase mb-1">
                         Staging History
                     </label>
+{sourceText && (
+                        <div className="mb-1 flex items-center justify-between gap-2 rounded border border-warning/50 bg-warning/10 p-1.5 text-[10px] normal-case tracking-normal font-normal">
+                            <span>
+                                Stocked without box info. Source now has <b>{sourceText}</b>.
+                            </span>
+                            <button
+                                type="button"
+                                data-no-scanner
+                                className="btn btn-warning btn-xs shrink-0"
+                                disabled={!!lotMutations[pendingLotToBeAdded?.lot_id]?.isLoading}
+                                onClick={(e) => {
+                                    e.currentTarget.blur();
+                                    lotActions.recheckLot(pendingLotToBeAdded);
+                                }}
+                            >
+                                Apply
+                            </button>
+                        </div>
+                    )}
                     <div className="overflow-y-auto flex flex-col gap-1 pr-1 min-h-0">
                         {pendingLotToBeAdded.stagings.map((staging, index) => {
                             const isActive = !staging.released_at;
@@ -302,6 +329,7 @@ function ScanPanel({ lotActions, dimensions = [], recommendationsVisible = false
                                 index ===
                                 pendingLotToBeAdded.stagings.length - 1;
                             const withdrawer = staging.withdrawer;
+const stagingBox = stagingBoxInfo(staging, dimensions);
 
                             const byRack = (staging.positions ?? []).reduce(
                                 (acc, pos) => {
@@ -404,6 +432,9 @@ function ScanPanel({ lotActions, dimensions = [], recommendationsVisible = false
                                                     quantity: {staging.qty}
                                                 </div>
                                             )}
+<div className={stagingBox.status === "known" ? "" : "text-warning"}>
+                                                box: {stagingBox.text ?? "unknown"}
+                                            </div>
                                         </div>
 
                                         <table className="w-1/2 text-[10px] font-normal">
@@ -515,7 +546,7 @@ function LastRunBadge({ latestRun, stagedAt }) {
     );
 }
 
-function ReceivedList({ onEdit, lotActions }) {
+function ReceivedList({ onEdit, lotActions, dimensions = [] }) {
     const { lots, lastAddedId, recentUpdates, lotMutations, setMode } =
         useLotStore();
     const { mutateLotCancel, releaseLotWithdrawerPrompt } =
@@ -536,7 +567,8 @@ function ReceivedList({ onEdit, lotActions }) {
                         const recentUpdate = recentUpdates[lot.id];
                         const lastStaging =
                             lot.stagings?.[lot.stagings.length - 1];
-                        const boxUnknown = !lot.released_at && lastStaging && !(lastStaging.box_items?.length || (lastStaging.dimension_id && lastStaging.box_count));
+                        const box = stagingBoxInfo(lastStaging, dimensions);
+                        const boxUnknown = !lot.released_at && !!lastStaging && box.status !== "known";
 
                         return (
                             <div
@@ -567,12 +599,24 @@ function ReceivedList({ onEdit, lotActions }) {
                                                 ).toLocaleString()}{" "}
                                                 quantity
                                             </span>
+                                            {box.text && (
+                                                <span
+                                                    className="text-[10px] font-semibold rounded bg-base-200 text-base-content border border-base-300 px-1 truncate max-w-64"
+                                                    title="Box type and number of boxes"
+                                                >
+                                                    {box.text}
+                                                </span>
+                                            )}
                                             {boxUnknown && (
                                                 <span
                                                     className="badge badge-warning badge-xs"
-                                                    title="Box info unknown. This lot's slot is untracked for recommendations."
+                                                    title={
+                                                        box.status === "unmapped"
+                                                            ? "The box name is not a known box size, so this lot's slot is untracked. Use Correct in the Source match panel."
+                                                            : "No box info was recorded. Use Re-check to read it from the source again."
+                                                    }
                                                 >
-                                                    no box info
+                                                    {box.status === "unmapped" ? "unknown box size" : "no box info"}
                                                 </span>
                                             )}
                                             <LastRunBadge latestRun={lot?.latest_run || null} stagedAt={lastStaging?.staged_at} />
@@ -987,6 +1031,11 @@ export default function LotsUpstream({
         initialize(received.data);
         setTotalReceived(serverTotalReceived);
         setTotalReleased(serverTotalReleased);
+        // Keep an open edit form in step with the reload (box info corrected or re-checked).
+        const live = useLotStore.getState();
+        const editingLot = live.isEditMode ? live.pendingLotToBeAdded : null;
+        const freshLot = editingLot?.id ? received.data.find((l) => l.id === editingLot.id) : null;
+        if (freshLot) live.editPendingLot("stagings", freshLot.stagings);
     }, [received]);
 
     useEffect(() => {
@@ -1657,7 +1706,7 @@ export default function LotsUpstream({
                             contentClassName={"m-0 p-0"}
                         />
                     </div>
-                    <ReceivedList onEdit={handleEdit} lotActions={lotActions} />
+                    <ReceivedList onEdit={handleEdit} lotActions={lotActions} dimensions={dimensions} />
                 </div>
             </div>
         </div>
