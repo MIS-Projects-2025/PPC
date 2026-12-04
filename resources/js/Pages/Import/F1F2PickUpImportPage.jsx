@@ -143,6 +143,30 @@ function RowActionsCell({ row, reason, onDeleteRow }) {
     );
 }
 
+// [pickup-fix] Turns an axios failure into one readable sentence so a rejected
+// submit is always explained on the page, not only in a short-lived toast.
+function describeSubmitError(err) {
+    const res = err && err.response;
+    const data = res && res.data;
+    if (data && data.errors && typeof data.errors === "object") {
+        const msgs = Object.values(data.errors)
+            .flat()
+            .slice(0, 5)
+            .map((m) =>
+                String(m).replace(/rows\.(\d+)\./g, (_, n) => "row " + (Number(n) + 1) + " "),
+            );
+        if (msgs.length) return msgs.join(" ");
+    }
+    if (data && typeof data.message === "string" && data.message) return data.message;
+    if (res && res.status === 419) return "Your session expired. Reload the page and try again.";
+    if (res && res.status === 401) return "You are signed out. Reload the page and sign in again.";
+    if (res && res.status === 413) return "The paste is too large for the server.";
+    if (res && res.status >= 500) {
+        return "Server error (" + res.status + "). Check storage/logs/laravel.log.";
+    }
+    return (err && err.message) || "Failed to add pickups.";
+}
+
 const F1F2PickUpImportPage = () => {
     const { data: importTraceData, isLoading: isImportTraceLoading, fetchAllImports } =
         useImportTraceStore();
@@ -169,6 +193,8 @@ const F1F2PickUpImportPage = () => {
 
     // ---- page state ------------------------------------------------------
     const [isSubmitting, setIsSubmitting] = useState(false);
+    const [submitFailure, setSubmitFailure] = useState(null); // [pickup-fix] last failed submit, shown inline until the next attempt
+    const submittingRef = useRef(false); // [pickup-fix] synchronous guard against a double click
     const [result, setResult] = useState(null); // last successful response
     const clearConfirmRef = useRef(null);
     const submitConfirmRef = useRef(null);
@@ -410,6 +436,7 @@ const F1F2PickUpImportPage = () => {
     }, []);
 
     const resetGrid = useCallback(() => {
+        setSubmitFailure(null); // [pickup-fix] clear banner
         setColumns(makeInitialColumns());
         setRows(makeInitialRows());
         setMapping({});
@@ -602,34 +629,86 @@ const F1F2PickUpImportPage = () => {
     // ---- submit --------------------------------------------------------------
 
     const requestSubmit = () => {
-        if (isSubmitting) return;
-        if (validateForSubmit(mapping, analysis)) return;
-        submitConfirmRef.current?.open();
+        if (isSubmitting || submittingRef.current) return;
+        const problem = validateForSubmit(mapping, analysis);
+        if (problem) {
+            setSubmitFailure(problem);
+            return;
+        }
+        setSubmitFailure(null);
+
+        // If the confirm modal can't open for any reason, fall back to a plain
+        // browser confirm instead of silently doing nothing.
+        const modal = submitConfirmRef.current;
+        if (modal && typeof modal.open === "function") {
+            modal.open();
+        } else if (
+            window.confirm(
+                "Add " + analysis.validRows + " lots in " + analysis.groupCount +
+                    " box groups (" + analysis.boxTotal + " boxes total)?",
+            )
+        ) {
+            handleSubmit();
+        }
     };
 
     const handleSubmit = async () => {
-        submitConfirmRef.current?.close();
+        if (submittingRef.current) return;
+        submitConfirmRef.current?.close?.();
+
+        // Re-check at the moment of submit and say so out loud. These used to
+        // return silently, which looked like "nothing happened".
+        const problem = validateForSubmit(mapping, analysis);
+        if (problem) {
+            setSubmitFailure(problem);
+            return;
+        }
 
         const payload = buildPayload(rows, analysis);
-        if (payload.length === 0) return;
+        if (payload.length === 0) {
+            setSubmitFailure(
+                "No valid rows were found to send. Check the red 'Ignored' badges on the left of the grid.",
+            );
+            return;
+        }
 
+        submittingRef.current = true;
         setIsSubmitting(true);
+        setSubmitFailure(null);
         let succeeded = false;
 
         try {
             await runAsyncToast({
                 action: async () => {
                     try {
-                        const { data } = await axios.post(route("api.pickup.paste"), {
-                            rows: payload,
-                        });
+                        let data;
+                        try {
+                            const response = await axios.post(route("api.pickup.paste"), {
+                                rows: payload,
+                            });
+                            data = response.data;
+                        } catch (err) {
+                            throw new Error(describeSubmitError(err));
+                        }
+
+                        // HTTP 200 is not proof of success: an expired session can
+                        // answer with a login page, and 0 saved rows is a failure.
+                        if (!data || typeof data !== "object" || data.status !== "success") {
+                            throw new Error(
+                                (data && data.message) ||
+                                    "The server sent an unexpected reply (your session may have expired). Reload the page and try again.",
+                            );
+                        }
+                        if (Number(data?.data?.total ?? 0) < 1) {
+                            throw new Error(data.message || "The server saved 0 rows.");
+                        }
+
                         succeeded = true;
                         setResult(data);
                         return data;
                     } catch (err) {
-                        throw new Error(
-                            err?.response?.data?.message || err?.message || "Failed to add pickups.",
-                        );
+                        setSubmitFailure(err?.message || "Failed to add pickups.");
+                        throw err;
                     }
                 },
                 loadingMessage: "Adding PickUp data...",
@@ -656,9 +735,10 @@ const F1F2PickUpImportPage = () => {
                 errorMessage: "Failed to add pickups.",
             });
         } catch {
-            // runAsyncToast already surfaced the error; the grid stays as-is
-            // so nothing typed is lost.
+            // Already shown in the toast and in the red banner; the grid stays
+            // as-is so nothing typed is lost.
         } finally {
+            submittingRef.current = false;
             setIsSubmitting(false);
         }
 
@@ -768,6 +848,22 @@ const F1F2PickUpImportPage = () => {
                                     </div>
                                     Add the unknown partnames now
                                     <FaExternalLinkAlt className="inline w-4 h-4 ml-1" />
+                                </button>
+                            </div>
+                        )}
+
+                        {submitFailure && (
+                            <div role="alert" className="alert alert-error alert-soft">
+                                <MdWarning className="w-5 h-5 shrink-0" />
+                                <span className="break-words">
+                                    <b>Nothing was saved.</b> {submitFailure}
+                                </span>
+                                <button
+                                    type="button"
+                                    className="btn btn-xs btn-ghost"
+                                    onClick={() => setSubmitFailure(null)}
+                                >
+                                    Dismiss
                                 </button>
                             </div>
                         )}

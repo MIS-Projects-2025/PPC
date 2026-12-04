@@ -44,7 +44,7 @@ const ImportPageLayout = ({ pageName = "F1/F2 Wip & Outs", showExcelInstructions
 					"F1/F2 Wip & Outs",
 					"F3 Wip & Outs",
 					"F1/F2 PickUp",
-					"F3 PickUp",
+					// "F3 PickUp", // F3 PickUp is now on other app
 				]}
 				selectedFactory={selectedFactory}
 				handleFactoryChange={handleFactoryChange}

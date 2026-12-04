@@ -26,6 +26,30 @@ const UPPERCASE_FIELDS = new Set(["partname", "lotId", "package"]);
 // Fields the backend PartName lookup can fill in automatically.
 export const API_FILLABLE_FIELDS = ["package"];
 
+// [pickup-fix] Mirrors the server rules in AutoImportController::storePastedPickUp.
+// If the grid accepts a row the server rejects, the WHOLE submit fails, so the
+// grid has to flag those rows itself instead of showing a green "Valid".
+export const MAX_SUBMIT_ROWS = 500;
+const MAX_TEXT_LENGTH = 45;
+const MAX_INT = 2147483647;
+const TEXT_LABELS = { partname: "Partname", lotId: "LotId", package: "Package" };
+
+function isValidQty(raw) {
+    const s = String(raw ?? "").replace(/[,\s]/g, "");
+    if (!/^\d+$/.test(s)) return false;
+    const n = Number(s);
+    return n >= 1 && n <= MAX_INT;
+}
+
+function firstTooLongField(row, colFor) {
+    for (const key of Object.keys(TEXT_LABELS)) {
+        if (colFor[key] && clean(row[colFor[key]]).length > MAX_TEXT_LENGTH) {
+            return TEXT_LABELS[key];
+        }
+    }
+    return null;
+}
+
 // How many leading pasted lines to scan for a header row. The email slip has
 // a title, a blank line and a date above the real headers.
 const HEADER_SCAN_LIMIT = 15;
@@ -96,6 +120,10 @@ export const HEADER_SYNONYMS = {
         "boxes",
         "box count",
         "qty of boxes",
+        "box qty",
+        "box quantity",
+        "box",
+        "boxqty",
     ],
 };
 
@@ -121,6 +149,8 @@ function matchHeaderField(value) {
     for (const [field, synonyms] of Object.entries(NORMALIZED_HEADER_SYNONYMS)) {
         if (synonyms.includes(norm)) return field;
     }
+    // Fallback: any header mentioning "box" is the boxes column.
+    if (norm.includes("box")) return "boxes";
     return null;
 }
 
@@ -608,10 +638,12 @@ export function analyzeRows(rows, mapping) {
         );
         if (missing.length) {
             info.reason = `Missing ${missing.map((f) => f.label).join(", ")}`;
-        } else if (colFor.qty && !/^\d+$/.test(clean(row[colFor.qty]).replace(/[,\s]/g, ""))) {
-            info.reason = "Qty must be a whole number";
+        } else if (colFor.qty && !isValidQty(row[colFor.qty])) {
+            info.reason = "Qty must be a whole number of at least 1";
         } else if (colFor.lc && clean(row[colFor.lc]) !== "" && !/^\d+$/.test(clean(row[colFor.lc]))) {
             info.reason = "LC must be a whole number";
+        } else if (firstTooLongField(row, colFor)) {
+            info.reason = firstTooLongField(row, colFor) + " is longer than 45 characters";
         } else if (colFor.boxes && !current) {
             info.reason = "No box count, and no row above to share boxes with";
         } else if (colFor.boxes && current.boxes === null) {
@@ -663,6 +695,12 @@ export function validateForSubmit(mapping, analysis) {
     }
 
     if (analysis.validRows === 0) return "There are no complete rows to submit.";
+    if (analysis.validRows > MAX_SUBMIT_ROWS) {
+        return (
+            "Too many rows: " + analysis.validRows + " (the limit is " + MAX_SUBMIT_ROWS +
+            " per submit). Split the paste into smaller batches."
+        );
+    }
     return null;
 }
 
@@ -682,7 +720,9 @@ export function buildPayload(rows, analysis) {
             let raw = colFor[f.key] ? clean(row[colFor[f.key]]) : "";
             if (f.key === "qty") raw = raw.replace(/[,\s]/g, "");
             if (UPPERCASE_FIELDS.has(f.key)) raw = raw.toUpperCase();
-            record[f.key] = f.key === "lc" ? (raw === "" ? null : Number(raw)) : raw;
+            if (f.key === "lc") record[f.key] = raw === "" ? null : Number(raw);
+            else if (f.key === "qty") record[f.key] = Number(raw);
+            else record[f.key] = raw;
         });
         payload.push(record);
     });

@@ -910,6 +910,10 @@ class ImportService
 
         $inserted = $this->pickUpRepository->insertNew($records, self::CHUNK_SIZE);
 
+        if ($inserted !== count($records)) {
+          throw new \RuntimeException('Expected to insert ' . count($records) . ' pickup rows but inserted ' . $inserted . '.');
+        }
+
         $this->importTraceRepository->upsertImport('pickup', $importedBy, $inserted);
 
         return [
@@ -924,6 +928,12 @@ class ImportService
         ];
       });
     } catch (Throwable $e) {
+      Log::error('Pasted pick-up insert failed (service)', [
+        'emp_id'  => $importedBy,
+        'message' => $e->getMessage(),
+        'file'    => $e->getFile(),
+        'line'    => $e->getLine(),
+      ]);
       return ['status' => 'error', 'message' => $e->getMessage()];
     }
   }

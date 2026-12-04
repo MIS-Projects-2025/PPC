@@ -258,7 +258,15 @@ class AutoImportController extends Controller
         ]);
 
         try {
+            Log::info('Pasted pick-up submit received', ['emp_id' => $empId, 'rows' => count($validated['rows'])]);
+
             $result = $this->importService->importPastedPickUp($empId, $validated['rows']);
+
+            Log::info('Pasted pick-up submit finished', [
+                'emp_id' => $empId,
+                'status' => $result['status'] ?? null,
+                'total'  => $result['data']['total'] ?? null,
+            ]);
 
             return response()->json([
                 'status'  => $result['status'] ?? 'success',
