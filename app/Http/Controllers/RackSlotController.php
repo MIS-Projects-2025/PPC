@@ -8,6 +8,7 @@ use Inertia\Inertia;
 use App\Repositories\Interfaces\RackSlotRepositoryInterface;
 use App\Repositories\Interfaces\RackRepositoryInterface;
 use App\Services\RackSlotService;
+use Illuminate\Validation\ValidationException;
 
 class RackSlotController extends Controller
 {
@@ -74,6 +75,44 @@ class RackSlotController extends Controller
             'status'  => 'success',
             'message' => "Rack updated successfully.",
             'data'    => $updated,
+        ]);
+    }
+
+    // PASTE this method INSIDE app/Http/Controllers/RackSlotController.php, and add at the top:
+
+    // PATCH rack-slot/{id}/geometry
+    // Slot dimensions and the "tracked" flag the recommendation model reads.
+    public function updateGeometry(int $id)
+    {
+        session('emp_data')['emp_id'] ?? abort(401, 'Session expired. Please log in again.');
+
+        $data = request()->validate([
+            'length'  => 'nullable|numeric|min:0|max:100000',
+            'height'  => 'nullable|numeric|min:0|max:100000',
+            'tracked' => 'required|boolean',
+        ]);
+
+        $length  = ($data['length'] ?? null) ?: null; // 0 or blank = unmeasured
+        $height  = ($data['height'] ?? null) ?: null;
+        $tracked = (bool) $data['tracked'];
+
+        // The model only trusts a slot that is tracked AND has both measurements.
+        if ($tracked && (!$length || !$height)) {
+            throw ValidationException::withMessages([
+                'tracked' => 'A tracked slot needs a length and a height above 0.',
+            ]);
+        }
+
+        $slot = $this->repo->update($id, [
+            'length'  => $length,
+            'height'  => $height,
+            'tracked' => $tracked,
+        ]);
+
+        return response()->json([
+            'status'  => 'success',
+            'message' => 'Slot updated.',
+            'data'    => $slot,
         ]);
     }
 

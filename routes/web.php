@@ -22,6 +22,7 @@ use App\Http\Controllers\{
     PlPackageMasterController,
     RuleExplorerController,
     PlRuleController,
+    SlotDashboardController,
     CapabilityMatrixController,
     TransitionGroupController,
     WipController,
@@ -144,6 +145,9 @@ Route::prefix('/rack')->name('rack.')->group(function () {
 
 Route::get('/racks/{productionLine}/layout-editor', [RackController::class, 'layoutEditor'])->name('rack.layout-editor');
 Route::put('/racks/{productionLine}/floor-map', [RackController::class, 'updateFloorMap'])->name('rack.floor-map.update');
+
+Route::get('slot-dashboard/{page}', [SlotDashboardController::class, 'index'])->name('slot-dashboard.index');
+Route::patch('rack-slot/{id}/geometry', [RackSlotController::class, 'updateGeometry'])->name('rack.rack-slot.geometry'); // next to markFull / clearFull
 
 /*
 |--------------------------------------------------------------------------

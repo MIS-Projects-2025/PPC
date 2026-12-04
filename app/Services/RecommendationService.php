@@ -791,6 +791,211 @@ class RecommendationService
         return $state;
     }
 
+    // PASTE this method INSIDE app/Services/RecommendationService.php (for example right after snapshot()).
+    // It only needs imports the class already has: Lot, LotPosition, RackSlot, BoxDimension, Carbon.
+
+    /**
+     * Read-only per-slot breakdown for the slot dashboard. Every non-deleted slot of the page, disabled ones too.
+     *
+     * Same lane model, footprint rule and ordering as snapshot(), but it keeps the detail: which boxes sit in the
+     * slot, how much length each takes, and in which lane. Lanes are drawn the way the MODEL counts them
+     * (full depth first, minis into the emptier lane). That is not necessarily the physical order on the shelf.
+     */
+    public function inspect(int $rackPageId): array
+    {
+        $s = $this->settings();
+
+        $slots = RackSlot::query()
+            ->whereHas('rack', fn($q) => $q->where('rack_page_id', $rackPageId)->whereNull('racks.deleted_at'))
+            ->get(['id', 'rack_id', 'label', 'length', 'height', 'tracked', 'is_active', 'is_manually_full']);
+
+        $dims = BoxDimension::all()->keyBy('id');
+
+        $allPositions = LotPosition::query()
+            ->whereNull('released_at')
+            ->whereIn('rack_slot_id', $slots->pluck('id'))
+            ->with('staging:id,dimension_id,box_count,box_group_id,box_items,box_source,source_group_id')
+            ->get(['id', 'lot_id', 'lot_staging_id', 'rack_slot_id', 'box_count', 'presumed_released_at']);
+
+        $lots = Lot::query()->setEagerLoads([])
+            ->whereIn('id', $allPositions->pluck('lot_id')->unique())
+            ->get(['id', 'lot_id', 'partname', 'qty', 'received_at'])
+            ->keyBy('id');
+
+        $positions = $allPositions->groupBy('rack_slot_id');
+        $threshold = Carbon::now('UTC')->subDays(3);
+        $out       = [];
+
+        foreach ($slots as $slot) {
+            $height     = (float) $slot->height;
+            $usable     = max(0, (float) $slot->length - 2 * $s['end_margin']);
+            $cap        = $s['utilization_cap'] * $usable;
+            $geometryOk = $slot->tracked && $slot->length && $slot->height && $usable > 0;
+            $known      = $geometryOk;
+            $reason     = $geometryOk ? null : 'no_geometry';
+
+            $held    = []; // box set key => [dimension id => boxes]
+            $sets    = []; // box set key => lots, presumed, release_group
+            $unknown = [];
+            $lotKeys = [];
+
+            foreach ($positions->get($slot->id, collect()) as $p) {
+                $lot = $lots->get($p->lot_id);
+                $st  = $p->staging;
+
+                $row = [
+                    'pk'            => (int) $p->lot_id,
+                    'id'            => $lot?->lot_id,
+                    'partname'      => $lot?->partname,
+                    'qty'           => (int) ($lot?->qty ?? 0),
+                    'aged'          => $lot?->received_at ? Carbon::parse($lot->received_at, 'UTC')->lte($threshold) : false,
+                    'box_count'     => $p->box_count ? (int) $p->box_count : null,
+                    // same format as LotPositionRepository::getOccupancyByRackPage
+                    'release_group' => ($st?->box_source && $st?->source_group_id)
+                        ? $st->box_source . ':' . $st->source_group_id
+                        : ($st?->box_group_id ? 'b:' . $st->box_group_id : null),
+                ];
+
+                $lotKeys[$p->lot_id] = true;
+
+                $items = $this->positionItems($p, $dims);
+
+                if (!$items) {
+                    $known = false;
+                    $reason ??= 'unknown_box_info';
+                    $unknown[] = $row;
+                    continue;
+                }
+
+                // One entry per physical box set, however many lots share it (same rule as snapshot()).
+                $key = (string) ($st?->box_group_id ?? 'p' . $p->id);
+
+                foreach ($items as $dimId => $n) {
+                    $held[$key][$dimId] = max($held[$key][$dimId] ?? 0, $n);
+                }
+
+                $sets[$key] ??= ['lots' => [], 'presumed' => true, 'release_group' => $row['release_group']];
+                $sets[$key]['lots'][]   = $row;
+                $sets[$key]['presumed'] = $sets[$key]['presumed'] && $p->presumed_released_at !== null;
+            }
+
+            // Same ordering as snapshot(): full depth first, so minis fill the emptier lane the same way.
+            $flat = [];
+            foreach ($held as $key => $byDim) {
+                foreach ($byDim as $dimId => $n) {
+                    $flat[] = ['set' => $key, 'dim' => $dims[$dimId], 'boxes' => $n];
+                }
+            }
+            usort($flat, fn($a, $b) => $b['dim']->depth_units <=> $a['dim']->depth_units);
+
+            $lanesAll       = [0.0, 0.0];
+            $lanesConfirmed = [0.0, 0.0];
+            $itemsBySet     = [];
+            $tooTall        = false;
+
+            foreach ($flat as $f) {
+                $dim = $f['dim'];
+                $fp  = $this->footprint($dim, $f['boxes'], $height, $s);
+
+                $perColumn = $dim->height > 0
+                    ? max(1, (int) floor(($height - $s['height_clearance']) / $dim->height))
+                    : 1;
+
+                // Lane choice must match addToLanes(), evaluated BEFORE the boxes are added.
+                $laneIdx    = $dim->depth_units >= 2 ? [0, 1] : [$lanesAll[0] <= $lanesAll[1] ? 0 : 1];
+                $placements = array_map(fn($l) => ['lane' => $l, 'start' => $lanesAll[$l], 'len' => $fp], $laneIdx);
+
+                $this->addToLanes($lanesAll, $dim, $fp);
+                if (!$sets[$f['set']]['presumed']) {
+                    $this->addToLanes($lanesConfirmed, $dim, $fp);
+                }
+
+                $tall    = $height > 0 && $dim->height > $height - $s['height_clearance'];
+                $tooTall = $tooTall || $tall;
+
+                $itemsBySet[$f['set']][] = [
+                    'dimension_id' => $dim->id,
+                    'name'         => $dim->name,
+                    'length'       => $dim->length,
+                    'height'       => $dim->height,
+                    'depth_units'  => (int) $dim->depth_units,
+                    'boxes'        => $f['boxes'],
+                    'per_column'   => $perColumn,
+                    'columns'      => (int) ceil($f['boxes'] / $perColumn),
+                    'footprint'    => $fp,
+                    'placements'   => $placements,
+                    'too_tall'     => $tall,
+                ];
+            }
+
+            $entries = [];
+            $boxes   = 0;
+            foreach ($sets as $key => $set) {
+                $items = $itemsBySet[$key] ?? [];
+                $boxes += array_sum(array_column($items, 'boxes'));
+
+                $entries[] = [
+                    'key'           => (string) $key,
+                    'presumed'      => $set['presumed'],
+                    'release_group' => $set['release_group'],
+                    'lots'          => $set['lots'],
+                    'items'         => $items,
+                ];
+            }
+
+            $maxLane = max($lanesAll);
+            $issues  = [];
+
+            if (!$geometryOk) {
+                $issues[] = 'no_geometry';
+            }
+            if ($unknown) {
+                $issues[] = 'unknown_box_info';
+            }
+            if ($geometryOk && $maxLane > $usable + 0.001) {
+                $issues[] = 'overflow';
+            } elseif ($geometryOk && $maxLane > $cap + 0.001) {
+                $issues[] = 'over_cap';
+            }
+            if ($tooTall) {
+                $issues[] = 'too_tall';
+            }
+
+            $out[] = [
+                'id'               => $slot->id,
+                'rack_id'          => $slot->rack_id,
+                'label'            => $slot->label,
+                'length'           => $slot->length,
+                'height'           => $slot->height,
+                'tracked'          => (bool) $slot->tracked,
+                'is_active'        => (bool) $slot->is_active,
+                'is_manually_full' => (bool) $slot->is_manually_full,
+                'has_geometry'     => (bool) $geometryOk,
+                'usable'           => $usable,
+                'cap'              => $cap,
+                'model_tracked'    => (bool) $known,
+                'untracked_reason' => $known ? null : $reason,
+                'lanes_all'        => $lanesAll,
+                'lanes_confirmed'  => $lanesConfirmed,
+                'entries'          => $entries,
+                'unknown_lots'     => $unknown,
+                'lot_count'        => count($lotKeys),
+                'boxes_total'      => $boxes,
+                'issues'           => $issues,
+            ];
+        }
+
+        return [
+            'settings' => [
+                'end_margin'       => (float) $s['end_margin'],
+                'column_gap'       => (float) $s['column_gap'],
+                'height_clearance' => (float) $s['height_clearance'],
+                'utilization_cap'  => (float) $s['utilization_cap'],
+            ],
+            'slots' => $out,
+        ];
+    }
+
     // ------------------------------------------------------------------
     // Recommendation (section 6)
     // ------------------------------------------------------------------
