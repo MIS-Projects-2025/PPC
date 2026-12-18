@@ -8,15 +8,15 @@ import useLotMatch from "@/Hooks/useLotMatch";
 import { useToast } from "@/Hooks/useToast";
 import { playNotification } from "@/Service/AudioService";
 import { useLotStore } from "@/Store/useLotStore";
-import formatLocalTime from "@/Utils/formatLocalTime";
 import { sourceBoxText, stagingBoxInfo } from "@/Utils/boxInfo";
+import formatLocalTime from "@/Utils/formatLocalTime";
 import clsx from "clsx";
 import { format } from "date-fns";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Toaster } from "react-hot-toast";
 import { FaCheck, FaDownload, FaPlus, FaRegCopy, FaUpload } from "react-icons/fa";
+import { TbArrowDownRight, TbArrowUpRight } from "react-icons/tb";
 import RackManagement from "./Rack";
-
 const RACK_SELECTION_ID = "lots_upstream_rack_selector_modal";
 const WITHDRAWER_SELECTION_ID = "lots_upstream_withdrawer_selector_modal";
 
@@ -686,88 +686,77 @@ function ReceivedList({ onEdit, lotActions, dimensions = [] }) {
                                                             {},
                                                         );
 
-                                                    return (
-                                                        <div
-                                                            key={staging.id}
-                                                            className="flex items-center gap-1"
-                                                        >
-                                                            <div
-                                                                className={`flex flex-col gap-0.5 px-1.5 py-1 rounded border text-[10px] font-bold tracking-wide
-																				${
-                                                                                    isActive
-                                                                                        ? "bg-base-100 border-orange-500/30 text-orange-700"
-                                                                                        : "bg-base-200 border-base-300 text-base-content/40"
-                                                                                }`}
-                                                            >
-                                                                <div className="flex justify-between">
-                                                                    <div className="text-[8px] opacity-60">
-                                                                        #
-                                                                        {
-                                                                            staging.cycle
+                                                        return (
+                                                            <div key={staging.id} className="flex items-center gap-1">
+                                                                <div
+                                                                    className={clsx(
+                                                                        "flex items-stretch rounded border text-[10px] font-bold tracking-wide",
+                                                                        isActive
+                                                                            ? "bg-base-100 border-orange-500/30 text-orange-700"
+                                                                            : "bg-base-200 border-base-300 text-base-content/40",
+                                                                    )}
+                                                                >
+                                                                    {/* Stock half */}
+                                                                    <div
+                                                                        className="flex flex-col gap-0.5 px-1.5 py-1"
+                                                                        title={`Stocked ${formatLocalTime(staging.staged_at)}`}
+                                                                    >
+                                                                        <div className="flex items-center gap-1">
+                                                                            <TbArrowDownRight className="text-[12px] shrink-0" />
+                                                                            <span className="text-[8px] opacity-60">#{staging.cycle}</span>
+                                                                        </div>
+
+                                                                        {Object.entries(byRack).map(([rackLabel, positions]) => (
+                                                                            <div key={rackLabel} className="flex items-center gap-1">
+                                                                                <span>{rackLabel}</span>
+                                                                                <div className="opacity-50">|</div>
+                                                                                <span>
+                                                                                    {positions.map((pos, i) => (
+                                                                                        <span key={pos.rack_slot_id}>
+                                                                                            {pos.rack_slot?.label}
+                                                                                            {i < positions.length - 1 && ", "}
+                                                                                        </span>
+                                                                                    ))}
+                                                                                </span>
+                                                                            </div>
+                                                                        ))}
+
+                                                                        <div className="text-[9px] font-normal font-jet-brains opacity-80">
+                                                                            {staging.staged_by ?? "—"}
+                                                                        </div>
+                                                                    </div>
+
+                                                                    {/* Release half */}
+                                                                    <div
+                                                                        className={clsx(
+                                                                            "flex flex-col gap-0.5 px-1.5 py-1 border-l",
+                                                                            isActive ? "border-orange-500/30" : "border-base-300",
+                                                                        )}
+                                                                        title={
+                                                                            staging.released_at
+                                                                                ? `Released ${formatLocalTime(staging.released_at)}`
+                                                                                : "Not released yet"
                                                                         }
+                                                                    >
+                                                                        <TbArrowUpRight
+                                                                            className={clsx(
+                                                                                "text-[12px] shrink-0",
+                                                                                staging.released_at ? "text-success" : "text-base-content/20",
+                                                                            )}
+                                                                        />
+                                                                        {staging.released_at && (
+                                                                            <div className="text-[9px] font-normal font-jet-brains text-base-content/70">
+                                                                                {staging.released_by ?? "—"}
+                                                                            </div>
+                                                                        )}
                                                                     </div>
                                                                 </div>
-                                                                {Object.entries(
-                                                                    byRack,
-                                                                ).map(
-                                                                    ([
-                                                                        rackLabel,
-                                                                        positions,
-                                                                    ]) => (
-                                                                        <div
-                                                                            key={
-                                                                                rackLabel
-                                                                            }
-                                                                            className="flex items-center gap-1"
-                                                                        >
-                                                                            <span>
-                                                                                {
-                                                                                    rackLabel
-                                                                                }
-                                                                            </span>
-                                                                            <div className="opacity-50">
-                                                                                |
-                                                                            </div>
-                                                                            <span>
-                                                                                {positions.map(
-                                                                                    (
-                                                                                        pos,
-                                                                                        i,
-                                                                                    ) => {
-                                                                                        // const deletedAt = pos.rack_slot?.deleted_at || pos.rack_slot?.rack?.deleted_at;
-                                                                                        return (
-                                                                                            <span
-                                                                                                key={
-                                                                                                    pos.rack_slot_id
-                                                                                                }
-                                                                                            >
-                                                                                                {/* {deletedAt && <span className="text-[8px] opacity-75 text-rose-500">DELETED</span>} */}
-                                                                                                {
-                                                                                                    pos
-                                                                                                        .rack_slot
-                                                                                                        ?.label
-                                                                                                }
-                                                                                                {i <
-                                                                                                    positions.length -
-                                                                                                        1 &&
-                                                                                                    ", "}
-                                                                                            </span>
-                                                                                        );
-                                                                                    },
-                                                                                )}
-                                                                            </span>
-                                                                        </div>
-                                                                    ),
+
+                                                                {!isLast && (
+                                                                    <div className="text-base-content/30 text-[10px]">⮞</div>
                                                                 )}
                                                             </div>
-
-                                                            {!isLast && (
-                                                                <div className="text-base-content/30 text-[10px]">
-                                                                    ⮞
-                                                                </div>
-                                                            )}
-                                                        </div>
-                                                    );
+                                                        );
                                                 },
                                             )}
                                         </div>
