@@ -7,6 +7,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
 class MachineDedicatedParts extends Model
 {
+    protected $connection = 'qdn_db';
     protected $table = 'machine_dedicated_parts';
 
     // Composite Primary Key setup

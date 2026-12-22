@@ -11,7 +11,7 @@ class QdnMachine extends Model
 {
     use HasFactory;
 
-    protected $connection = 'qdn_db';
+    protected $connection = 'qdn_new_db';
     protected $table = 'machine_list';
 
     const CREATED_AT = 'date_created';
@@ -47,6 +47,7 @@ class QdnMachine extends Model
         'date_updated' => 'datetime',
     ];
 
+    // this might be misplaced lol
     public function machine()
     {
         return $this->belongsTo(QdnMachine::class, 'machine_id');

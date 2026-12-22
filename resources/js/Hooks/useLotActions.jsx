@@ -263,7 +263,7 @@ export function useLotActions() {
         }
     };
 
-    const releaseLot = async (lot) => {
+    const releaseLot = async (lot, machineNum) => {
         const target = lot ?? store.lotToBeReleased;
         const lotId = target?.lot_id?.trim();
         const withdrawerId = String(store.withdrawerId ?? "").trim();
@@ -280,6 +280,12 @@ export function useLotActions() {
             );
             return;
         }
+        const machine = String(machineNum ?? "").trim();
+        if (!machine) {
+            toast.error("Error: Pick the machine first.", toastOptions);
+            return;
+        }
+
         if (store.lotMutations[lotId]?.isLoading) return;
 
         const socketId = window.Echo?.socketId();
@@ -289,7 +295,7 @@ export function useLotActions() {
             cancelPrevious: false,
             mutationKey: lotId,
             method: "POST",
-            body: { lot_id: lotId, withdrawer_id: withdrawerId, partname: target?.partname || null },
+            body: { lot_id: lotId, withdrawer_id: withdrawerId, machine_num: machine, partname: target?.partname || null },
             additionalHeaders: {
                 ...(socketId && { "X-Socket-ID": socketId }),
             },
@@ -326,6 +332,7 @@ export function useLotActions() {
             store.resetAll();
             store.setScanResult(LOT_UPSTREAM_MODES.RECEIVE_SUCCESS);
             refreshServerState();
+            return true;
         } catch (error) {
             reportFailure(lotId, error, { toasted: true });
         } finally {

@@ -29,6 +29,7 @@ import { Head, router } from "@inertiajs/react";
 import JsBarcode from "jsbarcode";
 import { GrAscend, GrDescend } from "react-icons/gr";
 import { TiArrowDownThick } from "react-icons/ti";
+import MachineSelect from "@/Components/MachineSelect";
 
 const RECEIVE = LOT_UPSTREAM_MODES.RECEIVE;
 const RELEASE = LOT_UPSTREAM_MODES.RELEASE;
@@ -462,17 +463,11 @@ const stagingBox = stagingBoxInfo(staging, dimensions);
                                                         </td>
                                                     </tr>
                                                 )}
-                                                {withdrawer && (
+                                                {(staging.withdrawer_id || staging.machine_num) && (
                                                     <tr>
                                                         <td>withdrawn</td>
                                                         <td className="text-right">
-                                                            {
-                                                                withdrawer.FIRSTNAME
-                                                            }{" "}
-                                                            ·{" "}
-                                                            {
-                                                                withdrawer.EMPLOYID
-                                                            }
+                                                            {[withdrawer?.FIRSTNAME, staging.withdrawer_id, staging.machine_num].filter(Boolean).join(" · ")}
                                                         </td>
                                                     </tr>
                                                 )}
@@ -746,7 +741,10 @@ function ReceivedList({ onEdit, lotActions, dimensions = [] }) {
                                                                         />
                                                                         {staging.released_at && (
                                                                             <div className="text-[9px] font-normal font-jet-brains text-base-content/70">
-                                                                                {staging.released_by ?? "—"}
+                                                                                <div>{staging.released_by ?? "—"}</div>
+                                                                                {(staging.withdrawer_id || staging.machine_num) && (
+                                                                                    <div>to {[staging.withdrawer_id, staging.machine_num].filter(Boolean).join(" · ")}</div>
+                                                                                )}
                                                                             </div>
                                                                         )}
                                                                     </div>
@@ -785,16 +783,14 @@ function ReceivedList({ onEdit, lotActions, dimensions = [] }) {
                                                 ? lot?.released_by?.FIRSTNAME
                                                 : lot?.received_by?.FIRSTNAME}
                                         </span>
-                                        {lot.released_at &&
-                                            lastStaging?.withdrawer && (
-                                                <span className="text-[10px] text-base-content font-mono">
-                                                    to{" "}
-                                                    {
-                                                        lastStaging.withdrawer
-                                                            .FIRSTNAME
-                                                    }
-                                                </span>
-                                            )}
+                                        {lot.released_at && (lastStaging?.withdrawer_id || lastStaging?.machine_num) && (
+                                            <span className="text-[10px] text-base-content font-mono">
+                                                to{" "}
+                                                {[lastStaging.withdrawer?.FIRSTNAME, lastStaging.withdrawer_id, lastStaging.machine_num]
+                                                    .filter(Boolean)
+                                                    .join(" · ")}
+                                            </span>
+                                        )}
                                     </div>
                                     <div className="absolute p-3 backdrop-blur-xs top-1/2 -translate-y-1/2 right-0 hidden group-hover:flex gap-2">
                                         {boxUnknown && (
@@ -923,6 +919,9 @@ export default function LotsUpstream({
     const rackSelectionDialogRef = useRef(null);
     const withdrawerDialogRef = useRef(null);
     const withdrawerIdInputRef = useRef(null);
+
+    const [machineNum, setMachineNum] = useState("");
+    const machineInputRef = useRef(null);
 
     const set = (key, val) => setFilters((prev) => ({ ...prev, [key]: val }));
 
@@ -1209,6 +1208,7 @@ export default function LotsUpstream({
         s.clearWithdrawerId(); // a leftover ID would be attributed to the NEXT release
         s.clearLotToBeReleased();
         s.setScanResult(null); // otherwise OPEN_WITHDRAWAL lingers and the next scan is ignored
+        setMachineNum("");
     };
 
     const goToPage = (page) => {
@@ -1259,7 +1259,7 @@ export default function LotsUpstream({
                 onClose={handleWithdrawerClose}
                 className="modal z-50"
             >
-                <div className="modal-box w-3/12 border border-base-content/50 max-w-[calc(100vw-4rem)]">
+                <div className="modal-box overflow-visible w-3/12 border border-base-content/50 max-w-[calc(100vw-4rem)]">
                     <h3 className="font-bold text-lg text-center mb-4">
                         Scan or Enter Withdrawer ID
                     </h3>
@@ -1277,43 +1277,35 @@ export default function LotsUpstream({
                                 {releaseGroupLotIds.join(" + ") || lotToBeReleased?.lot_id}
                             </span>
                         </div>
-                        <div className="flex gap-2 justify-between">
+                        <div className="flex w-full flex-col gap-2">
                             <input
                                 type="text"
                                 ref={withdrawerIdInputRef}
                                 autoFocus
                                 placeholder="Employee ID"
-                                onKeyDown={(e) => {
-                                    if (e.key === "Enter") {
-                                        e.preventDefault();
-                                        lotActions.releaseLot();
-                                    }
-                                }}
-                                className="input"
+                                className="input w-full"
                                 value={withdrawerId ?? ""}
-                                onChange={(e) =>
-                                    setWithdrawerId(
-                                        e.target.value.replace(/^0+/, ""),
-                                    )
-                                }
+                                onChange={(e) => setWithdrawerId(e.target.value.replace(/^0+/, ""))}
+                                onKeyDown={(e) => {
+                                    if (e.key !== "Enter") return;
+                                    e.preventDefault();
+                                    if (machineNum) lotActions.releaseLot(null, machineNum);
+                                    else machineInputRef.current?.focus();
+                                }}
                                 data-no-scanner
                                 onFocus={(e) => e.target.select()}
                             />
-
+                            <MachineSelect
+                                inputRef={machineInputRef}
+                                value={machineNum}
+                                onChange={setMachineNum}
+                                onSubmit={() => lotActions.releaseLot(null, machineNum)}
+                            />
                             <CancellableActionButton
-                                abort={() =>
-                                    lotActions.mutateLotCancel(
-                                        lotToBeReleased?.lot_id ?? null,
-                                    )
-                                }
-                                refetch={() => {
-                                    lotActions.releaseLot(lotToBeReleased);
-                                }}
-                                loading={
-                                    lotMutations[
-                                        lotToBeReleased?.lot_id ?? null
-                                    ]?.isLoading
-                                }
+                                abort={() => lotActions.mutateLotCancel(lotToBeReleased?.lot_id ?? null)}
+                                refetch={() => lotActions.releaseLot(lotToBeReleased, machineNum)}
+                                disabled={!withdrawerId || !machineNum}
+                                loading={lotMutations[lotToBeReleased?.lot_id ?? null]?.isLoading}
                                 buttonText="Release"
                                 loadingMessage="Releasing..."
                             />

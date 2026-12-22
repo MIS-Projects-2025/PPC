@@ -3,6 +3,7 @@ import { useLotActions } from "@/Hooks/useLotActions";
 import { useLotStore } from "@/Store/useLotStore";
 import formatPastDateTimeLabel from "@/Utils/formatPastDateTimeLabel";
 import { router } from "@inertiajs/react";
+import MachineSelect from "@/Components/MachineSelect";
 import clsx from "clsx";
 import {
     createContext,
@@ -237,6 +238,8 @@ export default function RacksSlotMap({ productionLine, slotMap: racks }) {
     const [lastRefreshTime, setLastRefreshTime] = useState(Date.now());
     const { releaseLot, mutateLotCancel } = useLotActions();
     const [lotToBeReleased, setLotToBeReleased] = useState(null);
+    const [machineNum, setMachineNum] = useState("");
+    const machineInputRef = useRef(null);
     const withdrawerIdInputRef = useRef(null);
     const dialogRef = useRef(null);
     const { lotMutations, setWithdrawerId, withdrawerId } = useLotStore();
@@ -264,15 +267,17 @@ export default function RacksSlotMap({ productionLine, slotMap: racks }) {
 
     const openReleaseDialog = useCallback((lot) => {
         setLotToBeReleased(lot);
+        setMachineNum("");
         dialogRef.current?.showModal();
         setTimeout(() => withdrawerIdInputRef.current?.focus(), 50);
     }, []);
 
-    const handleRelease = useCallback(async () => {
-        await releaseLot(lotToBeReleased);
+    const handleRelease = async () => {
+        const released = await releaseLot(lotToBeReleased, machineNum);
+        if (!released) return;
         dialogRef.current?.close();
         router.reload({ preserveState: true, preserveScroll: true });
-    }, [lotToBeReleased, withdrawerId]);
+    };
 
     return (
         <LotActionsContext.Provider
@@ -327,7 +332,7 @@ export default function RacksSlotMap({ productionLine, slotMap: racks }) {
                 </div>
 
                 <dialog ref={dialogRef} className="modal z-50">
-                    <div className="modal-box w-3/12 border border-base-content/50 max-w-[calc(100vw-4rem)]">
+                    <div className="overflow-visible modal-box w-3/12 border border-base-content/50 max-w-[calc(100vw-4rem)]">
                         <h3 className="font-bold text-lg text-center mb-4">
                             Scan or Enter Withdrawer ID
                         </h3>
@@ -338,15 +343,21 @@ export default function RacksSlotMap({ productionLine, slotMap: racks }) {
                                     {lotToBeReleased?.lot_id}
                                 </span>
                             </div>
-                            <div className="w-full mb-4">
+                            {/* <div className="w-full mb-4">
                                 Leave the withdrawer id empty if you forgot it.
-                            </div>
-                            <div className="flex gap-2 justify-between">
+                            </div> */}
+                            <div className="flex w-full flex-col gap-2">
                                 <input
                                     type="text"
                                     ref={withdrawerIdInputRef}
                                     autoFocus
                                     placeholder="Employee ID"
+                                    onKeyDown={(e) => {
+                                        if (e.key !== "Enter") return;
+                                        e.preventDefault();
+                                        if (machineNum) handleRelease();
+                                        else machineInputRef.current?.focus();
+                                    }}
                                     className="input"
                                     value={withdrawerId}
                                     onChange={(e) =>
@@ -357,6 +368,8 @@ export default function RacksSlotMap({ productionLine, slotMap: racks }) {
                                     data-no-scanner
                                     onFocus={(e) => e.target.select()}
                                 />
+
+                                <MachineSelect inputRef={machineInputRef} value={machineNum} onChange={setMachineNum} onSubmit={handleRelease} />
 
                                 <CancellableActionButton
                                     abort={() =>
@@ -370,6 +383,7 @@ export default function RacksSlotMap({ productionLine, slotMap: racks }) {
                                             lotToBeReleased?.lot_id ?? null
                                         ]?.isLoading
                                     }
+                                    disabled={!withdrawerId || !machineNum}
                                     buttonText="Release"
                                     loadingMessage="Releasing..."
                                 />

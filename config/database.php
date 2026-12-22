@@ -82,6 +82,26 @@ return [
             ]) : [],
         ],
 
+        'qdn_new_db' => [
+            'driver'   => env('QDN_NEW_DB_CONNECTION', 'mysql'),
+            'url' => env('QDN_NEW_DB_URL'),
+            'host' => env('QDN_NEW_DB_HOST', '127.0.0.1'),
+            'port' => env('QDN_NEW_DB_PORT', '3306'),
+            'database' => env('QDN_NEW_DB_DATABASE', 'qdn_db'),
+            'username' => env('QDN_NEW_DB_USERNAME', 'phpunit'),
+            'password' => env('QDN_NEW_DB_PASSWORD', 'ppc_test'),
+            'unix_socket' => env('QDN_NEW_DB_SOCKET', ''),
+            'charset' => env('QDN_NEW_DB_CHARSET', 'utf8mb4'),
+            'collation' => env('QDN_NEW_DB_COLLATION', 'utf8mb4_0900_ai_ci'),
+            'prefix' => '',
+            'prefix_indexes' => true,
+            'strict' => true,
+            'engine' => null,
+            'options' => extension_loaded('pdo_mysql') ? array_filter([
+                PDO::MYSQL_ATTR_SSL_CA => env('MYSQL_ATTR_SSL_CA'),
+            ]) : [],
+        ],
+
         'bms_db' => [
             'driver'   => env('BMS_DB_CONNECTION', 'mysql'),
             'url' => env('BMS_DB_URL'),

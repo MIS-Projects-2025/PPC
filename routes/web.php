@@ -114,6 +114,8 @@ Route::prefix('loading-plan')
     ->group(__DIR__ . '/loading-plan.php');
 
 Route::prefix('/lot-upstream')->name('lot-upstream.')->group(function () {
+    Route::get('/machines', [LotController::class, 'machines'])->name('machines');
+
     Route::get('/{productionLine}', [LotController::class, 'index'])
         ->name('index');
     Route::patch('/{id}/update', [LotController::class, 'update'])->name('update')->where('lot_id', '[^/]+');

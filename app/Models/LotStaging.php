@@ -23,6 +23,7 @@ class LotStaging extends Model
         'box_count',
         'box_group_id',
         'withdrawer_id',
+        'machine_num',
         'box_source',
         'source_group_id',
         'box_details',

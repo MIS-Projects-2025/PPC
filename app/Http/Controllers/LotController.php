@@ -21,6 +21,8 @@ use Carbon\Carbon;
 use Illuminate\Support\Facades\Validator;
 use App\Services\RackFloorMapService;
 use App\Repositories\LotSourceRepository;
+use App\Models\QdnMachine;
+use Illuminate\Support\Facades\Cache;
 
 class LotController extends Controller
 {
@@ -39,6 +41,26 @@ class LotController extends Controller
             'todayLots' => $this->lotRepo->today(),
             'racks'     => $this->rackRepo->all(),
         ]);
+    }
+
+    public function machines()
+    {
+        try {
+            // A thrown query is not cached, so the next request retries.
+            $machines = Cache::remember('qdn_machine_nums', 600, fn() => QdnMachine::active()
+                ->pluck('machine_num')
+                ->map(fn($v) => trim((string) $v))
+                ->filter()
+                ->unique()
+                ->sort(SORT_NATURAL | SORT_FLAG_CASE)
+                ->values()
+                ->all());
+        } catch (\Throwable $e) {
+            Log::warning('Machine list unavailable', ['error' => $e->getMessage()]);
+            $machines = [];
+        }
+
+        return response()->json(['data' => $machines]);
     }
 
     public function all()
@@ -325,9 +347,10 @@ class LotController extends Controller
                 // fn($attribute, $value, $fail) => \App\Models\Employee::where('EMPLOYID', $value)->exists()
                 //     || $fail('Unknown employee ID. Re-scan the badge.'),
             ],
+            'machine_num' => 'required|string|max:50',
         ]);
 
-        $releasedLot = $this->lotService->release($data['lot_id'], $data['withdrawer_id'] ?? "", $releasedBy, $data['partname'] ?? null);
+        $releasedLot = $this->lotService->release($data['lot_id'], $data['withdrawer_id'] ?? "", $releasedBy, $data['partname'] ?? null, $data['machine_num']);
 
         return response()->json([
             'status'  => 'success',

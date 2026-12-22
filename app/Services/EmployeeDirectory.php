@@ -2,10 +2,11 @@
 
 namespace App\Services;
 
+use Illuminate\Database\QueryException;
+use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Log;
-use Illuminate\Support\Arr;
 
 class EmployeeDirectory
 {
@@ -27,22 +28,23 @@ class EmployeeDirectory
         'ACCSTATUS',
     ];
 
+    public function __construct(private MasterlistEmployees $masterlist) {}
+
     /** Live lookup; falls back to cache only if masterlist is unreachable. */
     public function find(string $empId): ?object
     {
         try {
-            $row = DB::connection('masterlist')
-                ->table('employee_masterlist')
-                ->select(array_merge(self::DISPLAY_COLUMNS, ['PASSWRD']))
-                ->where('EMPLOYID', $empId)
-                ->where('ACCSTATUS', 1)
-                ->first();
+            $row = $this->masterlist->profile()->where('e.employid', $empId)->first();
+
+            if ($row) {
+                $row->PASSWRD = DB::connection('masterlist')
+                    ->table('login')
+                    ->where('EMPLOYID', $empId)
+                    ->value('PASSWRD');
+            }
         } catch (\Throwable $e) {
             // SQLSTATE class 42 = bad SQL / missing column or table: a bug, not an outage
-            if (
-                $e instanceof \Illuminate\Database\QueryException
-                && str_starts_with((string) $e->getCode(), '42')
-            ) {
+            if ($e instanceof QueryException && str_starts_with((string) $e->getCode(), '42')) {
                 throw $e;
             }
 
@@ -50,7 +52,7 @@ class EmployeeDirectory
             return $this->fromCache($empId);
         }
 
-        if (!$row) {
+        if (! $row) {
             // Masterlist is up and says no active employee -> evict
             $this->forget($empId);
             return null;
@@ -60,26 +62,59 @@ class EmployeeDirectory
         return $row;
     }
 
-    public function passwordMatches(object $employee, string $input): bool
+    private static function isSha256(string $stored): bool
     {
-        if ($employee->from_cache ?? false) {
-            return Hash::check($input, $employee->PASSWRD); // cached value is a bcrypt hash
-        }
-        return hash_equals((string) $employee->PASSWRD, $input);
+        return (bool) preg_match('/^[a-f0-9]{64}$/i', $stored);
     }
 
-    /** Call after a successful live login (or after a password change). */
+    public static function isHashed(string $stored): bool
+    {
+        return self::isSha256($stored) || ! empty(password_get_info($stored)['algo']);
+    }
+
+    /** Encodes a new password in the same format as the stored one. */
+    public static function encodeLike(string $stored, string $plain): string
+    {
+        if (self::isSha256($stored)) {
+            return hash('sha256', $plain);
+        }
+
+        return self::isHashed($stored) ? Hash::make($plain) : $plain;
+    }
+
+    public function passwordMatches(object $employee, string $input): bool
+    {
+        $stored = (string) ($employee->PASSWRD ?? '');
+
+        if ($stored === '') {
+            return false;
+        }
+
+        if (self::isSha256($stored)) {
+            return hash_equals(strtolower($stored), hash('sha256', $input));
+        }
+
+        return self::isHashed($stored)
+            ? password_verify($input, $stored)
+            : hash_equals($stored, $input);
+    }
+
+    /** Call after a successful live login. */
     public function remember(object $employee): void
     {
-        try {
-            $payload = Arr::only((array) $employee, self::DISPLAY_COLUMNS);
-            unset($payload['PASSWRD'], $payload['from_cache']);
+        $password = (string) ($employee->PASSWRD ?? '');
 
+        if ($password === '') {
+            return;
+        }
+
+        try {
             DB::table(self::TABLE)->updateOrInsert(
                 ['emp_id' => $employee->EMPLOYID],
                 [
-                    'password_hash' => Hash::make((string) $employee->PASSWRD),
-                    'payload'       => json_encode($payload, JSON_INVALID_UTF8_SUBSTITUTE),
+                    // never hash a hash: cached logins would always fail
+                    'password_hash' => self::isHashed($password) ? $password : Hash::make($password),
+                    'payload'       => json_encode(Arr::only((array) $employee, self::DISPLAY_COLUMNS), JSON_INVALID_UTF8_SUBSTITUTE),
                     'cached_at'     => now(),
                 ]
             );
@@ -104,7 +139,7 @@ class EmployeeDirectory
             ->where('cached_at', '>=', now()->subDays(self::TTL_DAYS))
             ->first();
 
-        if (!$row) {
+        if (! $row) {
             return null;
         }
 

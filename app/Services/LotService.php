@@ -470,7 +470,7 @@ class LotService
      * @param  string  $releasedBy
      * @return Lot
      */
-    public function release(string $lotId, string $withdrawerId, string $releasedBy, ?string $partname = null): Lot
+    public function release(string $lotId, string $withdrawerId, string $releasedBy, ?string $partname = null, ?string $machineNum = null): Lot
     {
         $lock = Cache::lock("releasing_lot_{$lotId}", 10);
 
@@ -480,7 +480,7 @@ class LotService
             ]);
         }
         try {
-            return DB::transaction(function () use ($lotId, $withdrawerId, $releasedBy, $partname) {
+            return DB::transaction(function () use ($lotId, $withdrawerId, $releasedBy, $partname, $machineNum) {
                 $now = Carbon::now('UTC');
                 $lot = $this->lots->findLastStaged($lotId, $partname);
 
@@ -549,6 +549,7 @@ class LotService
                         'released_at'   => $now,
                         'released_by'   => $releasedBy,
                         'withdrawer_id' => $withdrawerId,
+                        'machine_num' => $machineNum,
                     ]);
 
                     $this->positions->releaseByLot($sibling->lot_id, $releasedBy);
@@ -562,7 +563,8 @@ class LotService
                 $staging->update([
                     'released_at' => $now,
                     'released_by' => $releasedBy,
-                    'withdrawer_id' => $withdrawerId
+                    'withdrawer_id' => $withdrawerId,
+                    'machine_num' => $machineNum,
                 ]);
 
                 $this->positions->releaseByLot($lot->id, $releasedBy);
@@ -728,6 +730,7 @@ class LotService
                                     'Received By' => $first->assigned_by,
                                     'Released At' => $releasedAt,
                                     'Released By' => $first->released_by,
+                                    'Machine' => $staging?->machine_num,
                                     'Status'      => $isFullyReleased ? 'Released' : ($isPartiallyReleased ? 'Partial' : 'Staged'),
                                 ];
                             })

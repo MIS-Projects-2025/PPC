@@ -837,6 +837,8 @@ function ReleaseDialog({ target, onClose }) {
     const toast = useToast();
     const { mutate, isLoading } = useMutation();
     const [emp, setEmp] = useState("");
+    const [machine, setMachine] = useState("");
+    const machineRef = useRef(null);
 
     const submit = async () => {
         const withdrawer_id = emp.trim().replace(/^0+/, "");
@@ -845,11 +847,18 @@ function ReleaseDialog({ target, onClose }) {
             return;
         }
 
+        if (!machine) {
+            machineRef.current?.focus();
+            toast.error("Pick the machine first.");
+            return;
+        }
+        if (isLoading) return;
+
         try {
             const res = await mutate(route("lot-upstream.release"), {
                 cancelPrevious: false,
                 method: "POST",
-                body: { lot_id: target.lot_id, withdrawer_id, partname: target.partname || null },
+                body: { lot_id: target.lot_id, withdrawer_id, machine_num: machine, partname: target.partname || null },
             });
             const others = (res?.data?.also_released ?? []).map((l) => l.lot_id);
             toast.success(
@@ -864,7 +873,7 @@ function ReleaseDialog({ target, onClose }) {
 
     return (
         <div className="modal modal-open z-[60]" onClick={onClose}>
-            <div className="modal-box w-96 max-w-[calc(100vw-2rem)]" onClick={(e) => e.stopPropagation()}>
+            <div className="overflow-visible modal-box w-96 max-w-[calc(100vw-2rem)]" onClick={(e) => e.stopPropagation()}>
                 <h3 className="mb-3 text-center text-lg font-bold">Scan or enter withdrawer ID</h3>
 
                 {target.group.length > 1 && (
@@ -879,21 +888,25 @@ function ReleaseDialog({ target, onClose }) {
                     </span>
                 </div>
 
-                <div className="flex gap-2">
+                <div className="flex flex-col gap-2">
                     <input
                         type="text"
                         autoFocus
                         placeholder="Employee ID"
-                        className="input flex-1"
+                        className="input w-full"
                         value={emp}
                         onChange={(e) => setEmp(e.target.value)}
                         onKeyDown={(e) => {
                             if (e.key === "Enter") {
                                 e.preventDefault();
-                                submit();
+                                if (machine) submit();
+                                else machineRef.current?.focus();
                             }
                         }}
                     />
+                    
+                    <MachineSelect inputRef={machineRef} value={machine} onChange={setMachine} onSubmit={submit} />
+
                     <button type="button" className="btn btn-primary" disabled={isLoading} onClick={submit}>
                         {isLoading ? "Releasing…" : "Release"}
                     </button>

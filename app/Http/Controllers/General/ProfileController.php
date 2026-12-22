@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Services\EmployeeDirectory;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Log;
 use Inertia\Inertia;
 
@@ -38,23 +39,22 @@ class ProfileController extends Controller
             'new_password.confirmed'    => 'The new password and confirmation do not match.',
         ]);
 
-        $empId = session('emp_data.emp_id');
+        $empId = (string) session('emp_data.emp_id');
 
         try {
-            $row = DB::connection('masterlist')
-                ->table('employee_masterlist')
-                ->select('PASSWRD')
-                ->where('EMPLOYID', $empId)
-                ->first();
+            $login  = DB::connection('masterlist')->table('login')->where('EMPLOYID', $empId);
+            $stored = (string) (clone $login)->value('PASSWRD');
 
-            if (!$row || !hash_equals((string) $row->PASSWRD, $credentials['current_password'])) {
+            if (! $directory->passwordMatches((object) ['PASSWRD' => $stored], $credentials['current_password'])) {
                 return back()->withErrors(['current_password' => 'Current password is incorrect.']);
             }
 
-            DB::connection('masterlist')
-                ->table('employee_masterlist')
-                ->where('EMPLOYID', $empId)
-                ->update(['PASSWRD' => $credentials['new_password']]);
+            // Keep the format already stored: other apps may read this same table.
+            $new = EmployeeDirectory::isHashed($stored)
+                ? Hash::make($credentials['new_password'])
+                : $credentials['new_password'];
+
+            $login->update(['PASSWRD' => $new, 'updated_at' => now()]);
         } catch (\Throwable $e) {
             Log::error('Password change failed', ['error' => $e->getMessage()]);
             return back()->withErrors([
